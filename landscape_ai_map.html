@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2026 全球空間與環境相關組織對 AI 的態度概覽地圖</title>
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- 引入 OverlappingMarkerSpiderfier 處理點位重疊展開 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/OverlappingMarkerSpiderfier-Leaflet/0.2.6/oms.min.js"></script>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js for Radar Chart -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', "Microsoft JhengHei", sans-serif; overflow: hidden; margin: 0; background-color: #f8fafc; }
+        
+        #map { height: calc(100vh - 80px); width: 100%; filter: grayscale(0.05); position: relative; z-index: 1; background-color: #f8fafc; }
+        
+        .leaflet-popup-content-wrapper {
+            background: rgba(255, 255, 255, 0.98);
+            backdrop-filter: blur(12px);
+            border-radius: 20px;
+            box-shadow: 0 15px 45px rgba(0,0,0,0.18);
+            padding: 0;
+            width: 380px !important;
+            border: 1px solid #edf2f7;
+        }
+        .leaflet-popup-content { margin: 0 !important; width: 380px !important; }
+        .leaflet-popup-tip { background: white; }
+
+        .tool-tag {
+            background: #f1f5f9; color: #475569; padding: 3px 8px;
+            border-radius: 6px; font-size: 10px; font-weight: 700;
+            display: inline-block; margin: 2px;
+        }
+
+        /* 深度摘要右側面板 */
+        #summaryOverlay {
+            position: fixed; top: 80px; right: -100%; width: 560px; height: calc(100vh - 80px);
+            background: white; z-index: 2000; transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: -15px 0 40px rgba(0,0,0,0.1); display: flex; flex-direction: column;
+        }
+        #summaryOverlay.active { right: 0; }
+        
+        #summaryBody { overflow-y: auto; }
+        #summaryBody::-webkit-scrollbar { width: 6px; }
+        #summaryBody::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
+
+        /* 左下角控制面板容器 */
+        .left-panel-container {
+            position: absolute; bottom: 30px; left: 20px; z-index: 1000;
+            display: flex; flex-direction: column; gap: 16px; width: 280px;
+            pointer-events: none;
+        }
+        .left-panel-container > * { pointer-events: auto; }
+
+        .panel-box {
+            background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(8px);
+            border-radius: 16px; box-shadow: 0 8px 25px rgba(0,0,0,0.15); border: 1px solid #e2e8f0;
+        }
+        
+        /* 議題篩選器 */
+        .filter-panel { padding: 14px 16px; }
+        .theme-btn {
+            background: #f8fafc; color: #64748b; padding: 5px 10px; border: 1px solid #e2e8f0;
+            border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.2s;
+        }
+        .theme-btn:hover { background: #f1f5f9; color: #334155; }
+        .theme-btn.active { background: #10b981; color: white; border-color: #059669; box-shadow: 0 2px 8px rgba(16,185,129,0.3); }
+        
+        /* 機構導覽目錄 */
+        .org-directory { max-height: 30vh; display: flex; flex-direction: column; overflow: hidden; }
+        .org-directory-header {
+            padding: 12px 16px; border-bottom: 1px solid #e2e8f0; background: #f8fafc;
+            font-weight: bold; font-size: 12px; color: #1e293b; display: flex; justify-content: space-between;
+        }
+        .org-directory-list { overflow-y: auto; padding: 8px; flex: 1; }
+        .org-directory-list::-webkit-scrollbar { width: 4px; }
+        .org-directory-list::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
+        
+        .org-list-item {
+            padding: 8px 10px; border-radius: 8px; cursor: pointer; transition: all 0.2s;
+            display: flex; align-items: center; gap: 8px; font-size: 11px; color: #475569;
+        }
+        .org-list-item:hover { background-color: #f1f5f9; color: #0f172a; }
+        .status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+        
+        .map-legend { padding: 16px; }
+
+        /* 自訂地圖標記的 CSS (配合 Spiderfier) */
+        .custom-map-marker {
+            width: 100%; height: 100%;
+            border-radius: 50%;
+            border: 3px solid #fff;
+            opacity: 0.95;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .custom-map-marker:hover, .custom-map-marker.active {
+            transform: scale(1.35);
+            z-index: 1000 !important;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+        }
+        .dimmed-marker {
+            opacity: 0.3 !important;
+            border-color: transparent !important;
+            box-shadow: none !important;
+        }
+
+        /* --- 手機版 UI 變形 (Mobile Responsiveness) --- */
+        @media (max-width: 768px) {
+            /* 1. 縮小標題列，挪出更多地圖空間 */
+            .h-20 { height: 60px !important; padding: 0 16px !important; }
+            .h-20 h1 { font-size: 13px !important; }
+            .h-20 p { font-size: 8px !important; }
+            #map { height: calc(100vh - 60px) !important; }
+
+            /* 2. 地圖資訊泡泡寬度自適應 */
+            .leaflet-popup-content-wrapper { width: 280px !important; }
+            .leaflet-popup-content { width: 280px !important; margin: 0 !important; }
+
+            /* 3. 極簡化：隱藏佔空間的目錄與圖例 */
+            .org-directory, .map-legend { display: none !important; }
+
+            /* 4. 左側面板變形為「頂部橫向滑動列 (Horizontal Scroll)」 */
+            .left-panel-container {
+                top: 70px; left: 0; bottom: auto; width: 100vw;
+                flex-direction: row; padding: 0 10px;
+                pointer-events: auto;
+            }
+            .filter-panel {
+                background: transparent; box-shadow: none; border: none; padding: 0;
+                width: 100%; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch;
+            }
+            .filter-panel::-webkit-scrollbar { display: none; } /* 隱藏滾動條 */
+            .filter-panel p { display: none; } /* 隱藏「核心議題動態篩選」文字 */
+            #themeFilters { flex-wrap: nowrap; gap: 8px; width: max-content; padding-right: 20px; }
+            .theme-btn { padding: 6px 12px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.15); background: white; }
+
+            /* 5. 深度面板變形為「底部抽屜 (Bottom Sheet)」 */
+            #summaryOverlay {
+                top: auto; bottom: -100%; right: 0; /* 初始位置藏在底部 */
+                width: 100%; height: 68vh;
+                border-radius: 24px 24px 0 0;
+                padding: 30px 20px 20px 20px;
+                box-shadow: 0 -5px 25px rgba(0,0,0,0.2);
+            }
+            #summaryOverlay.active { bottom: 0; right: 0; } /* 觸發時向上滑出 */
+            
+            /* 抽屜頂部的視覺拖曳把手 (UI Handle) */
+            #summaryOverlay::before {
+                content: ''; position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+                width: 40px; height: 4px; background: #cbd5e1; border-radius: 4px;
+            }
+
+            /* 6. 雷達圖與內容適配手機尺寸 */
+            .mb-8.bg-slate-50 { padding: 10px; margin-bottom: 16px; }
+            .relative.w-full.max-w-\[300px\] { max-width: 180px; }
+            #summaryBody { padding-bottom: 40px; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+
+<div class="h-20 bg-slate-900 text-white flex items-center justify-between px-8 relative z-[2001] shadow-md">
+    <div>
+        <h1 class="text-xl font-bold tracking-tight">2026 全球空間與環境相關組織對 AI 的態度概覽地圖</h1>
+        <p class="text-[10px] text-emerald-400 uppercase tracking-widest italic">Thematic Analysis & Verified Sources (28 Nodes) - Final Edition</p>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="left-panel-container">
+    <div class="panel-box filter-panel">
+        <p class="font-bold mb-2 text-slate-800 text-xs flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"></path></svg>
+            核心議題動態篩選
+        </p>
+        <div class="flex flex-wrap gap-1.5" id="themeFilters"></div>
+    </div>
+
+    <div class="panel-box org-directory">
+        <div class="org-directory-header">
+            <span>機構導覽目錄 <span id="listCount" class="text-emerald-600">(28)</span></span>
+            <span class="text-slate-400 font-normal">快速定位</span>
+        </div>
+        <div class="org-directory-list" id="orgDirectoryList"></div>
+    </div>
+
+    <div class="panel-box map-legend">
+        <p class="font-bold mb-3 text-slate-800 text-sm border-b pb-2">AI 戰略與治理態度圖例</p>
+        <div class="space-y-3">
+            <div class="flex items-start gap-3">
+                <span class="w-4 h-4 mt-0.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)] flex-shrink-0"></span> 
+                <div>
+                    <p class="text-xs font-bold text-slate-700">積極規範 (Proactive)</p>
+                    <p class="text-[10px] text-slate-500">主動發布政策守則，建構法律與版權防線</p>
+                </div>
+            </div>
+            <div class="flex items-start gap-3">
+                <span class="w-4 h-4 mt-0.5 rounded-full bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)] flex-shrink-0"></span> 
+                <div>
+                    <p class="text-xs font-bold text-slate-700">務實測試 (Pragmatic)</p>
+                    <p class="text-[10px] text-slate-500">聚焦實務痛點，處於評估與工具導入階段</p>
+                </div>
+            </div>
+            <div class="flex items-start gap-3">
+                <span class="w-4 h-4 mt-0.5 rounded-full bg-slate-500 shadow-[0_0_8px_rgba(100,116,139,0.5)] flex-shrink-0"></span> 
+                <div>
+                    <p class="text-xs font-bold text-slate-700">謹慎節制 (Restrained)</p>
+                    <p class="text-[10px] text-slate-500">高度防禦原民文化、遺產真實性與數據主權</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="summaryOverlay" class="p-8 pt-10" onmouseleave="toggleSummary(false)">
+    <div class="flex justify-between items-start mb-4 shrink-0 border-b border-slate-100 pb-5">
+        <div class="flex items-center gap-4 pr-4">
+            <div id="summaryLogo" class="w-14 h-14 rounded-xl bg-slate-50 flex items-center justify-center p-2 border border-slate-200 shrink-0 shadow-sm"></div>
+            <div>
+                <h2 id="summaryOrgName" class="text-lg font-bold text-slate-900 leading-tight"></h2>
+                <div class="flex gap-2 items-center mt-1">
+                    <p id="summaryOrgCategory" class="text-[9px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded font-bold uppercase tracking-wider"></p>
+                </div>
+            </div>
+        </div>
+        <button onclick="toggleSummary(false)" class="text-slate-400 hover:text-slate-900 text-3xl transition-colors leading-none shrink-0">&times;</button>
+    </div>
+    <div id="orgMandate" class="px-4 py-2 bg-slate-50 border border-slate-100 rounded-lg text-[11px] text-slate-500 italic mb-6"></div>
+    
+    <div id="summaryBody" class="flex-1 pr-2 pb-6">
+        <!-- 動態內容與雷達圖 -->
+    </div>
+</div>
+
+<script>
+    let map; 
+    let oms; 
+    let radarChartInstance = null;
+    const markersRef = {}; 
+    let currentTheme = null; 
+
+    const filterThemes = ['法規強制', '版權防禦', '氣候生態', '社會公平', '數位轉型', '遺產保護', '教育素養'];
+
+    // 2026 深度溯源資料庫 (包含 28 個節點)
+    const associations = [
+        {
+            id: "asla", name: "ASLA 美國景觀建築師協會", category: "landscape", location: [38.9072, -77.0369],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=asla.org&sz=64",
+            tools: ["人類在環", "能耗審計", "演算法去偏"], radar: [9, 9, 8, 7, 8],
+            themes: ["法規強制", "版權防禦", "氣候生態", "社會公平"],
+            mandate: "全球景觀建築專業領航者，致力於透過政策影響力平衡人造環境與自然生態。",
+            summary: {
+                brief: "全球目前最完整的 AI 景觀政策框架，明確確立人類設計師的法律責任與對生態數據中心的碳排抵換規範。",
+                title: "ASLA 人工智慧公共政策", trend: "防禦性最強的政策典範，確立了「工具化」與「設計師全責」的法律防線。",
+                points: [
+                    { h: "1. 專業判斷不可取代", p: "AI 僅為輔助工具，不能取代人類創造力。簽章景觀師必須對交付成果負最終安全與健康責任。", sourceName: "[ASLA 實務資源庫] ASLA Professional Practice", sourceUrl: "https://www.asla.org/practice.aspx" },
+                    { h: "2. 基礎設施之環境衝擊", p: "景觀師應積極參與解決 AI 數據中心帶來的在地水資源壓力與溫室氣體排放問題。", sourceName: "[ASLA 氣候倡議] ASLA Climate Action", sourceUrl: "https://www.asla.org/climateaction.aspx" },
+                    { h: "3. 智財權與原創保護", p: "要求生成式 AI 工具尊重創作者版權，景觀師需確保產出不侵犯既有設計智財。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "4. 消除演算法偏見", p: "景觀師有責任審查 AI 產出是否符合多元、公平與包容（DEI）原則，避免設計複製歷史性的種族隔離。", sourceName: "[ASLA DEI 政策] Diversity, Equity, and Inclusion", sourceUrl: "https://www.asla.org/diversity.aspx" }
+                ]
+            }
+        },
+        {
+            id: "aia", name: "AIA 美國建築師協會", category: "architecture", location: [38.8964, -77.0423],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=aia.org&sz=64",
+            tools: ["智財權防護", "合規自動化", "合約重組"], radar: [9, 10, 7, 8, 6],
+            themes: ["法規強制", "版權防禦"],
+            mandate: "界定美國建築實務法律標準、合約規範與執業倫理之最高權威專業組織。",
+            summary: {
+                brief: "針對 AI 生成圖說的著作權與執業風險發布明確指引，強力捍衛建築師的智慧財產與簽署責任。",
+                title: "建築實踐中的 AI 法律與版權防禦", trend: "專注於從法律與合約層面保護建築師，防範 AI 帶來的智財權灰色地帶與保險理賠爭議。",
+                points: [
+                    { h: "1. 生成內容之版權歸屬", p: "因美國著作權局判定純 AI 生成無版權，AIA 提醒建築師須在工作流程中保留充分的「人類創作軌跡」，以確保設計心血受版權保護。", sourceName: "[AIA 資源庫] AIA Resource Center: Practice", sourceUrl: "https://www.aia.org/resource-center" },
+                    { h: "2. 執業責任與保險理賠", p: "即使依賴 AI 進行結構或法規運算，簽證建築師仍須承擔 100% 法律與安全責任，多數專業責任險排除未經驗證的 AI 演算錯誤。", sourceName: "[AIA Trust] AIA Risk Management Strategies", sourceUrl: "https://www.aia.org/practice/aia-trust" },
+                    { h: "3. 法規與分區自動化", p: "鼓勵使用 AI 加速分區管制與建築法規的檢討，但警告從業人員不可將機密的客戶專案資料輸入開源模型中以免洩密。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "riba", name: "RIBA 英國皇家建築師協會", category: "architecture", location: [51.5194, -0.1436],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=architecture.com&sz=64",
+            tools: ["合約與收費重組", "生成式合規檢查"], radar: [9, 9, 8, 9, 7],
+            themes: ["法規強制", "版權防禦", "數位轉型"],
+            mandate: "驅動建築卓越的全球機構，致力於提升設計品質、環境永續與產業商業價值。",
+            summary: {
+                brief: "領先全球發布《AI 報告》，探討 AI 對設計收費標準的衝擊，並重塑建築師的商業模式與保險責任。",
+                title: "AI 建築實踐與商業模式重塑", trend: "主張價值應基於「專業知識、風險承擔」而非單純的「製圖時間」。",
+                points: [
+                    { h: "1. 顛覆計時收費模式", p: "報告指出，當 AI 將製圖時間縮短 80% 時，建築師必須轉向「價值與風險承擔」計費，否則將面臨產業崩盤。", sourceName: "[RIBA 知識庫] RIBA Artificial Intelligence Report", sourceUrl: "https://www.architecture.com/knowledge-and-resources/resources-landing-page/riba-artificial-intelligence-report-2024" },
+                    { h: "2. 保險與法律責任", p: "警告若使用不透明的黑盒子 AI 模型導致建築結構或消防設計錯誤，現有專業責任保險將不予理賠。", sourceName: "[RIBA 實務指南] RIBA Practice Guides", sourceUrl: "https://www.architecture.com/knowledge-and-resources/resources-landing-page/practice-guidance" },
+                    { h: "3. 生成圖說之智財權", p: "明確指出生成的概念圖不具備獨家版權，合約中必須向業主揭露技術來源。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "4. 碳排運算自動化", p: "強力推廣 AI 輔助的全生命週期碳排評估 (LCA)，以因應英國嚴格的建築淨零碳排法規。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "rtpi", name: "RTPI 英國皇家都市計畫學會", category: "planning", location: [51.5126, -0.0963],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=rtpi.org.uk&sz=64",
+            tools: ["PlanTech", "AI 審查", "空間大數據"], radar: [8, 5, 7, 8, 8],
+            themes: ["數位轉型", "法規強制", "社會公平"],
+            mandate: "英國特許都市計畫專業機構，主導全國城鄉空間政策與規劃科技(PlanTech)之發展。",
+            summary: {
+                brief: "積極擁抱 PlanTech 規劃科技，探討由 AI 自動化審核都市計畫與建照的未來，同時擔憂演算法黑箱。",
+                title: "公部門審批自動化與 PlanTech", trend: "將 AI 視為解決公部門人力短缺與加速都市更新審批程序的行政工具。",
+                points: [
+                    { h: "1. PlanTech 與自動化審核", p: "推動地方政府導入 AI 工具以自動比對建照圖面與分區法規，大幅縮短行政審批時間。", sourceName: "[RTPI 政策洞察] Digital Planning and PlanTech", sourceUrl: "https://www.rtpi.org.uk/practice/digital-planning/" },
+                    { h: "2. 演算法黑箱與行政透明", p: "警告若讓 AI 完全掌握容積發放權，其不透明的演算法黑箱將嚴重侵害公眾利益與行政救濟權。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 基礎設施配置的偏見", p: "擔憂機器學習過度依賴歷史數據，會導致社宅或公共綠地資源再度集中於優勢階級社區。", sourceName: "[RTPI 研究庫] Planning in the Age of AI", sourceUrl: "https://www.rtpi.org.uk/research/" }
+                ]
+            }
+        },
+        {
+            id: "ectpceu", name: "ECTP-CEU 歐洲都市規劃師委員會", category: "planning", location: [50.8400, 4.3600],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=ectp-ceu.eu&sz=64",
+            tools: ["EU AI Act 合規", "高風險基礎設施"], radar: [10, 8, 7, 6, 9],
+            themes: ["法規強制", "社會公平"],
+            mandate: "代表歐洲規劃專業之最高諮詢機構，在歐盟體系內推動空間正義與永續都市主義。",
+            summary: {
+                brief: "以《歐盟人工智慧法案》為基準，嚴格規範城市空間與公共基礎設施中 AI 的應用透明度與人權保護。",
+                title: "歐盟 AI 法案下的城市治理", trend: "將城市空間規劃的 AI 應用嚴格納入歐盟法規監管，防範演算法導致的空間隔離。",
+                points: [
+                    { h: "1. 高風險 AI 定義", p: "依據《EU AI Act》，將用於公共住宅分配、城市交通監控的 AI 系統列為「高風險」，要求最高級別的人工審查。", sourceName: "[ECTP-CEU 政策定位] EU Policies and Spatial Planning", sourceUrl: "https://ectp-ceu.eu/eu-policies-and-spatial-planning/" },
+                    { h: "2. 演算法透明度", p: "規定所有影響公眾空間權益的演算法，其邏輯必須對市民與非營利組織開源透明。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 保障公眾參與權", p: "強調 AI 模擬生成的城市願景圖不能取代實體的市民公聽會，必須保留人類辯論的實體空間。", sourceName: "[ECTP-CEU 出版物] Publications on Participatory Planning", sourceUrl: "https://ectp-ceu.eu/publications/" }
+                ]
+            }
+        },
+        {
+            id: "iaac", name: "IAAC 加泰隆尼亞高等建築學院", category: "education", location: [41.3969, 2.1969],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=iaac.net&sz=64",
+            tools: ["非人類都市主義", "生物運算", "機器人營建"], radar: [4, 3, 8, 10, 5],
+            themes: ["數位轉型", "教育素養", "氣候生態"],
+            mandate: "全球前衛建築與自造者(Maker)運動重鎮，致力於探索數位製造與生物運算驅動的未來棲地。",
+            summary: {
+                brief: "代表極度激進的技術狂熱派，主張放權給演算法，探索跳脫人類中心主義的生成式建築與無人機營建。",
+                title: "非人類都市主義與生成營建", trend: "不在乎傳統的版權防禦，全面擁抱 AI 作為超越人類認知的空間創造者。",
+                points: [
+                    { h: "1. 非人類都市主義 (Non-human Urbanism)", p: "訓練 AI 模擬動植物的生長與棲地需求，生成跳脫人類中心主義、由多物種共享的奇觀式生態建築。", sourceName: "[IAAC 學術議程] Master in City & Technology", sourceUrl: "https://iaac.net/educational-programmes/" },
+                    { h: "2. 機器人與自造營建", p: "將 AI 視覺演算直接連結無人機與機器人手臂，實踐無圖紙、現場 3D 列印的大型生土(Earth)構造物。", sourceName: "[IAAC 研究室] Advanced Architecture and Robotics", sourceUrl: "https://iaac.net/research-departments/" },
+                    { h: "3. 放棄版權擁抱開源", p: "將所有的演算法代碼與生成的建築模型全面開源至 GitHub，反對將 AI 設計成果私有化與專利化。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "venice", name: "Venice Biennale 威尼斯建築雙年展", category: "culture", location: [45.4286, 12.3512],
+            maturity: "Cautious", color: "#64748b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=labiennale.org&sz=64",
+            tools: ["哲學批判", "人文抵抗", "去殖民化"], radar: [3, 6, 6, 4, 10],
+            themes: ["教育素養", "社會公平", "遺產保護"],
+            mandate: "全球最具影響力之當代藝術與建築策展機構，定義空間設計之哲學與人文思潮邊界。",
+            summary: {
+                brief: "作為全球建築論述最高殿堂，對 AI 採取深度人文抵抗，批判演算法帶來的美學殖民與工藝消亡。",
+                title: "演算法殖民與人文主義的抵抗", trend: "不討論技術實作，專注於 AI 對建築本體論、歷史與人類勞動價值的哲學性解構。",
+                points: [
+                    { h: "1. 演算法殖民主義", p: "策展論述強烈批判主流 AI 圖像模型強制將全球南方的空間文化「歐美化」，抹殺了在地的風土美學與記憶。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "2. 身體勞動與手作的消亡", p: "展覽論述回歸「工匠、泥土與身體」，質疑 AI 螢幕生成切斷了建築師與實體材料之間的物質與靈性連結。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 批判技術至上主義", p: "將 AI 視為資本主義加速生產的剝削工具，呼籲建築界應當重拾緩慢、反思與具備社會抵抗性的設計精神。", sourceName: "[雙年展歷史宣言] Biennale Architettura Thematic Statements", sourceUrl: "https://www.labiennale.org/en/architecture" }
+                ]
+            }
+        },
+        {
+            id: "iucn", name: "IUCN 國際自然保護聯盟", category: "environment", location: [46.4014, 6.2713],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=iucn.org&sz=64",
+            tools: ["Nature Tech", "生物監測 AI"], radar: [6, 6, 10, 8, 8],
+            themes: ["氣候生態"],
+            mandate: "全球最大且最具權威之環境保護組織，為世界遺產與生物多樣性制定科學與保育準則。",
+            summary: {
+                brief: "代表純粹的生態視角，一方面推推以 AI 進行全球物種監測，另一方面警告 AI 算力帶來的巨大碳足跡。",
+                title: "自然科技與 AI 碳排的雙刃劍", trend: "在擁抱 AI 進行生態保育的同時，強烈抨擊大型語言模型帶來的隱性環境成本。",
+                points: [
+                    { h: "1. AI 算力的碳水足跡", p: "警告訓練大型空間 AI 模型的耗水量與碳排，正在抵銷其在氣候模擬上帶來的減碳貢獻，呼籲建立算力碳稅。", sourceName: "[IUCN 專欄] The dual role of AI in climate change", sourceUrl: "https://www.iucn.org/story/202311/dual-role-artificial-intelligence-climate-change" },
+                    { h: "2. 全球生物多樣性監測", p: "推動開發專門針對稀有物種聲紋與影像的邊緣計算 AI，以減少對雲端伺服器的依賴並提升保育效率。", sourceName: "[IUCN 委員會] Species Survival Commission Hub", sourceUrl: "https://www.iucn.org/our-union/commissions/species-survival-commission" },
+                    { h: "3. 警惕生態數據的深度偽造", p: "關注 Deepfake 技術可能被用於偽造稀有物種現蹤紀錄，從而干擾保護區劃設與環境影響評估的準確性。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "undp-ua", name: "UNDP 聯合國開發計畫署 (烏克蘭)", category: "environment", location: [50.4501, 30.5234],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=undp.org&sz=64",
+            tools: ["數位孿生重建", "AI 掃雷", "生態滅絕蒐證"], radar: [8, 3, 9, 10, 8],
+            themes: ["數位轉型", "氣候生態", "社會公平"],
+            mandate: "負責協調國際資源進行烏克蘭戰後重建，推動極端環境下的數位治理與人道排雷。",
+            summary: {
+                brief: "在極端戰火下將 AI 從軍事轉為空間重建工具，利用機器學習進行毀損評估、自動化排雷與生態浩劫蒐證。",
+                title: "戰火下的空間重建與 AI 雙用途技術", trend: "展現極致的空間實用主義，但同時面臨軍民雙用途技術的倫理與數據毒化挑戰。",
+                points: [
+                    { h: "1. AI 數位孿生與災損評估", p: "利用無人機與衛星 AI 模型快速建立被毀城市的 3D 數位孿生，精準計算重建成本並進行空間重劃。", sourceName: "[UNDP 烏克蘭] Ukraine Recovery and Digital Solutions", sourceUrl: "https://www.undp.org/ukraine/digital-transformation" },
+                    { h: "2. 無人機掃雷與環境復育", p: "結合光學感測與機器學習辨識農地與城市邊緣的未爆彈與地雷，加速土地與生態復育行動（Mine Action）。", sourceName: "[UNDP 排雷倡議] Mine Action in Ukraine", sourceUrl: "https://www.undp.org/ukraine/projects/mine-action" },
+                    { h: "3. [反思] 雙用途技術的倫理困境", p: "學界警告，空間專業者使用的 AI 圖資系統與軍事偵察同源，使規劃從業人員被迫捲入軍民兩用（Dual-use）的倫理灰色地帶。", sourceName: "依照機構與學界綜合評估判斷", sourceUrl: "" },
+                    { h: "4. [反思] 空間數據毒化與生態二次傷害", p: "電子戰干擾導致重建依賴的空間數據失真；且大量墜毀的無人機電池與重金屬正對土壤造成難以恢復的二次生態浩劫。", sourceName: "依照機構與學界綜合評估判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "unep", name: "UNEP 聯合國環境署", category: "environment", location: [-1.2321, 36.8019],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=unep.org&sz=64",
+            tools: ["WESR 監測", "氣候反制", "大數據"], radar: [6, 5, 10, 8, 7],
+            themes: ["氣候生態", "法規強制"],
+            mandate: "聯合國體系內環境事務之領導機構，主導全球環境議程並監測地球生態健康。",
+            summary: {
+                brief: "推動「AI for the Planet」，利用大數據與 AI 建立全球環境即時監測網，並積極打擊氣候變遷的假訊息。",
+                title: "地球級 AI 生態監測與氣候防禦", trend: "將 AI 視為應對全球氣候危機的宏觀監測工具，同時高度防範 AI 散播氣候懷疑論。",
+                points: [
+                    { h: "1. 世界環境狀況室 (WESR)", p: "透過 AI 分析衛星與感測器數據，即時監控全球森林砍伐、甲烷排放與生物多樣性喪失狀況。", sourceName: "[UNEP 官方資料網] World Environment Situation Room", sourceUrl: "https://wesr.unep.org/" },
+                    { h: "2. 打擊氣候變遷假訊息", p: "聯合國強烈警告生成式 AI 被用來大量製造「氣候變遷是騙局」的假文獻，正推動 AI 氣候內容溯源機制。", sourceName: "[UNEP 報告] How AI can help accelerate climate action", sourceUrl: "https://www.unep.org/news-and-stories/story/how-ai-can-help-accelerate-climate-action" },
+                    { h: "3. AI 基礎設施的環境代價", p: "與 IUCN 立場一致，UNEP 呼籲全球科技巨頭必須透明揭露訓練 AI 模型的完整水資源與碳排放足跡。", sourceName: "[UNEP 倡議聯盟] Coalition for Digital Environmental Sustainability", sourceUrl: "https://www.unep.org/explore-topics/technology" }
+                ]
+            }
+        },
+        {
+            id: "wri", name: "WRI 世界資源研究所", category: "environment", location: [38.9050, -77.0200],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=wri.org&sz=64",
+            tools: ["遙測大數據", "即時森林監控", "氣候問責"], radar: [8, 5, 10, 10, 7],
+            themes: ["氣候生態", "數位轉型"],
+            mandate: "全球性非營利研究機構，專注於利用大數據與遙測技術推動土地、森林與水資源的科學管理。",
+            summary: {
+                brief: "代表開源數據行動派，大量依賴 AI 結合衛星遙測即時監控全球土地變遷，作為氣候政策的硬核防禦。",
+                title: "以大數據進行全球空間問責", trend: "推動「沒有 AI 監測，就無法進行現代生態防禦」的高科技環保主義。",
+                points: [
+                    { h: "1. Global Forest Watch", p: "深度整合機器學習與衛星遙測，以接近即時的速度自動辨識並通報亞馬遜與東南亞的非法砍伐。", sourceName: "[WRI 開源監測平台] Global Forest Watch", sourceUrl: "https://www.globalforestwatch.org/" },
+                    { h: "2. AI 氣候災害預警系統", p: "發展預測模型，提前識別因極端氣候導致的糧食短缺與水資源枯竭高風險地理熱區。", sourceName: "[WRI 洞察文章] Artificial Intelligence and Climate Change", sourceUrl: "https://www.wri.org/insights/artificial-intelligence-climate-change" },
+                    { h: "3. 企業漂綠 (Greenwashing) 偵測", p: "研究利用自然語言處理 (NLP) 審查跨國企業的 ESG 報告，自動揪出與實際空間破壞數據不符的漂綠行為。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "naa", name: "NAA 中華民國全國建築師公會", category: "architecture", location: [25.0422, 121.5273],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=naa.org.tw&sz=64",
+            tools: ["自動化建照審查", "BIM 整合"], radar: [7, 7, 7, 8, 6],
+            themes: ["法規強制", "數位轉型"],
+            mandate: "台灣建築師的全國性官方代表組織，負責維護公共建築安全及釐清專業簽證法律責任。",
+            summary: {
+                brief: "台灣建築界積極推動 BIM 結合 AI 的自動化法規檢討，同時堅守建築師簽章之最終法律責任不可替代。",
+                title: "建築師簽證責任與 AI 輔助審查", trend: "聚焦於「法令檢討自動化」，嚴守「機器繪圖，人類背書」的執業底線。",
+                points: [
+                    { h: "1. 建築師簽證的不可替代性", p: "明確表態 AI 生成之平立剖面或法規檢討表無獨立法律效力，最終圖說仍須由國家資格之建築師簽章負責。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "2. BIM 與 AI 輔助建照審查", p: "積極推動將 AI 融入 BIM 模型中，協助建築師在掛號前進行自動化的法規衝突檢測（如容積、建蔽、消防）。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 綠建築與碳排自動評估", p: "推廣以 AI 演算法輔助計算綠建築標章指標與建築能耗，應對台灣 2050 淨零建築政策的急迫需求。", sourceName: "[NAA 資訊總匯] 台灣綠建築與數位政策資訊", sourceUrl: "https://www.naa.org.tw/" }
+                ]
+            }
+        },
+        {
+            id: "arcasia", name: "ARCASIA 亞洲建築師協會", category: "architecture", location: [3.1390, 101.6869],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=arcasia.org&sz=64",
+            tools: ["技術蛙跳", "非正式聚落", "氣候適應"], radar: [5, 4, 8, 9, 7],
+            themes: ["數位轉型", "社會公平", "氣候生態"],
+            mandate: "亞洲建築師之傘狀組織，旨在解決亞洲特有之高密度都市化與快速氣候變遷之生存挑戰。",
+            summary: {
+                brief: "代表東南亞及開發中國家觀點，不糾結於版權防禦，而是試圖利用 AI 進行「技術蛙跳」解決高密度都市危機。",
+                title: "亞洲視角的技術蛙跳與適應", trend: "對 AI 抱持高度實用主義，視其為解決快速都市化與貧民窟問題的捷徑。",
+                points: [
+                    { h: "1. 非正式聚落 (Slums) 空間分析", p: "鼓勵各國利用空拍機與 AI 圖像辨識，快速測繪無圖資的貧民窟結構，以進行基礎水電設施的精準投放。", sourceName: "[ARCASIA 社會責任專區] ACSR Committee Programs", sourceUrl: "https://www.arcasia.org/committees/acsr" },
+                    { h: "2. 氣候適應性之技術蛙跳", p: "主張亞洲開發中國家可直接跳過傳統昂貴的氣象觀測站，利用雲端 AI 模型預測季風與區域洪水，進行建築防災。", sourceName: "[ARCASIA 綠色建築專區] ACGSA Environment Guidelines", sourceUrl: "https://www.arcasia.org/committees/acgsa" },
+                    { h: "3. 跨越語言藩籬的設計協作", p: "看重生成式 AI 的多語轉譯與圖文轉換能力，認為這有助於非英語系亞洲國家的年輕建築師無縫接軌國際競圖。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "cela", name: "CELA 國際景觀建築教育者委員會", category: "education", location: [39.9612, -83.0007],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=thecela.org&sz=64",
+            tools: ["評圖機制改革", "AI 素養", "批判性提示詞"], radar: [4, 6, 7, 9, 8],
+            themes: ["教育素養", "數位轉型", "社會公平"],
+            mandate: "全球景觀高等教育之學術核心論壇，制定學術評鑑標準並定義未來設計人才之核心素養。",
+            summary: {
+                brief: "面對傳統設計教育（如手繪與渲染）被 AI 顛覆，積極推動大學課綱重組，將「演算法批判素養」列為必修。",
+                title: "重塑 AI 時代的空間設計教育", trend: "反對在學院內一味禁用 AI，主張將學生的核心能力從「製圖」轉向「批判性思維」。",
+                points: [
+                    { h: "1. 評圖 (Jury) 考核標準重組", p: "指出既然學生能輕易用 Midjourney 生成高質量圖面，學院評鑑必須轉向考核學生對「場地涵構、生態合理性」的邏輯推演。", sourceName: "[CELA 年度大會庫] CELA Annual Conferences Archive", sourceUrl: "https://thecela.org/annual-conference/" },
+                    { h: "2. 批判性提示詞素養", p: "推動將 Prompt Engineering（提示詞工程）作為學術寫作般嚴謹對待，要求學生在設計說明中揭露 AI 輔助流程與權重。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 對抗西方美學霸權", p: "教育學者警告，主流圖像生成 AI 嚴重偏向北美與歐洲的地景美學。教授有責任引導學生反思並對抗演算法產生的「殖民化空間幻覺」。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "aila", name: "AILA 澳洲景觀建築師協會", category: "landscape", location: [-35.2809, 149.1300],
+            maturity: "Cautious", color: "#64748b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=aila.org.au&sz=64",
+            tools: ["原民數據主權", "氣候災難應對"], radar: [6, 7, 8, 5, 10],
+            themes: ["社會公平", "氣候生態"],
+            mandate: "澳洲景觀設計之專業學會，強調景觀對社會福祉與原住民文化遺產保存之核心價值。",
+            summary: {
+                brief: "高度關注演算法對原住民文化遺產的忽視，強調防範資料探勘對「連接土地」文化的二次數位剝削。",
+                title: "以原民文化為核心的數據防衛", trend: "核心在於防止演算法對無形文化遺產的忽視與誤解。",
+                points: [
+                    { h: "1. 原住民數據主權", p: "強烈要求 AI 開發者不可在未經原住民長老授權下抓取原民傳統地景知識庫進行訓練。", sourceName: "[AILA 官方框架] Connection to Country Framework", sourceUrl: "https://www.aila.org.au/Web/Web/Advocacy/Connection-to-Country.aspx" },
+                    { h: "2. 數位孿生的文化盲點", p: "警告數位孿生技術往往只捕捉地形與物理數據，無法模擬澳洲土地的神聖性與無形文化。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 氣候變遷與災難模擬", p: "鼓勵將 AI 工具應用於林火蔓延預測及極端氣候防洪等宏觀生態保護的數據分析中。", sourceName: "[AILA 氣候政策] Climate and Biodiversity Emergency Declaration", sourceUrl: "https://www.aila.org.au/Web/Web/Advocacy/Climate-and-Biodiversity.aspx" }
+                ]
+            }
+        },
+        {
+            id: "pia", name: "PIA 澳洲規劃師學會", category: "planning", location: [-35.3130, 149.1244],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=planning.org.au&sz=64",
+            tools: ["計畫性遷村", "氣候模型", "土地重劃"], radar: [7, 4, 10, 7, 8],
+            themes: ["氣候生態", "法規強制", "社會公平"],
+            mandate: "澳洲全國性都市與區域規劃專業組織，專注於極端氣候下的國土空間重構與社區韌性。",
+            summary: {
+                brief: "運用高精度 AI 氣候模型預測毀滅性洪災與林火，並探討殘酷的「計畫性遷村」土地決策。",
+                title: "氣候臨界點與 AI 撤退決策", trend: "將 AI 視為氣候調適的硬核分析工具，用於執行極具政治爭議的國土空間重劃。",
+                points: [
+                    { h: "1. 計畫性遷村 (Managed Retreat)", p: "利用 AI 模型劃定不可防禦的氣候高風險區，提供政府啟動強制性空間撤退與土地收購的科學依據。", sourceName: "[PIA 政策總匯] Climate Action & Planning Policy", sourceUrl: "https://www.planning.org.au/policy/" },
+                    { h: "2. 氣候調適的空間正義", p: "警告若過度依賴大數據的成本效益分析(CBA)，可能導致 AI 決策系統輕易放棄保護偏鄉或低收入的脆弱社區。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 災後重建的快速模擬", p: "推廣使用演算法在林火或洪災過後，快速生成符合新氣候韌性標準的城鎮重建方案。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "li", name: "LI 英國景觀學會", category: "landscape", location: [51.5074, -0.1278],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=landscapeinstitute.org&sz=64",
+            tools: ["數位實踐", "BNG 演算法"], radar: [8, 8, 9, 8, 7],
+            themes: ["法規強制", "氣候生態", "數位轉型"],
+            mandate: "英國景觀建築之特許專業機構，主導全國綠色基礎設施標準與自然資本核算政策。",
+            summary: {
+                brief: "將 AI 實踐與英國嚴格的自然資本與生物多樣性法規深度結合，強調數位工具的透明度與合規性。",
+                title: "數位實踐與自然資本核算", trend: "將 AI 與法規深度綁定，特別是在「生物多樣性淨增益（BNG）」的演算法合規性上領先全球。",
+                points: [
+                    { h: "1. BNG 演算法精準度", p: "針對英國強制性的生物多樣性淨增益法規，推動確保 AI 測算工具的生態數據透明且無偏見。", sourceName: "[LI 技術中心] Technical Resource: Biodiversity Net Gain", sourceUrl: "https://www.landscapeinstitute.org/technical-resource/bng/" },
+                    { h: "2. 數位實踐技術指南", p: "發布一系列數位實踐與資料管理守則，將 BIM 與 AI 資訊整合納入景觀師執業標準。", sourceName: "[LI 數位專區] Digital Practice Guidance", sourceUrl: "https://www.landscapeinstitute.org/technical-resource/digital-practice/" },
+                    { h: "3. 智慧城市中的景觀角色", p: "倡議景觀師在 AI 驅動的智慧城市規劃中，必須擔任「綠色基礎設施數據」的專業守門員。", sourceName: "[LI 政策研究] Policy and Influencing Dashboard", sourceUrl: "https://www.landscapeinstitute.org/policy/" }
+                ]
+            }
+        },
+        {
+            id: "csla", name: "CSLA 加拿大景觀建築師學會", category: "landscape", location: [45.4215, -75.6972],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=csla-aapc.ca&sz=64",
+            tools: ["前期研究輔助", "氣候韌性"], radar: [6, 7, 8, 8, 7],
+            themes: ["氣候生態"],
+            mandate: "代表加拿大景觀專業之全國性協會，重點推動氣候變遷調適與公共空間韌性。",
+            summary: {
+                brief: "透過與 IFLA 跨國調查確認 AI 在前期研究的效率價值，但高度擔憂從業人員會喪失對實體土地的感官敏銳度。",
+                title: "研究導向與跨國調查協作", trend: "確立了 AI 作為「前期企劃」輔助工具的定位，但擔憂感官退化。",
+                points: [
+                    { h: "1. 聯合 AI 應用調查", p: "與 IFLA 共同調查顯示，超過 75% 的專業人士認為 AI 主要提升了場地研究與前期提案的效率。", sourceName: "[全球聯名報告] IFLA & CSLA Study on AI Use", sourceUrl: "https://www.csla-aapc.ca/news" },
+                    { h: "2. 設計師與土地感官疏離", p: "調查突顯了過度依賴 AI 螢幕生成將削弱景觀師對自然材質與微氣候實體感知能力的隱憂。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 氣候變遷調適對話", p: "結合其氣候行動計畫，探討如何利用 AI 建立跨區域的極端氣候防禦與森林保育模型。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "unhabitat", name: "UN-Habitat 聯合國人居署", category: "planning", location: [-1.2921, 36.8219],
+            maturity: "Cautious", color: "#64748b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=unhabitat.org&sz=64",
+            tools: ["以人為本 AI", "南方數據正義"], radar: [5, 4, 7, 6, 9],
+            themes: ["社會公平"],
+            mandate: "聯合國負責人類聚居地與永續都市化之機構，致力於在快速擴張的城市中保障人權。",
+            summary: {
+                brief: "聚焦全球南方的都市治理，警告基於歐美數據訓練的 AI 套用於開發中國家將導致空間不平等加劇。",
+                title: "代表全球南方的都市 AI 倫理", trend: "防範 AI 成為大型科技公司壟斷排他性智慧城市的工具。",
+                points: [
+                    { h: "1. 以人為本的智慧城市", p: "發布指引強調 AI 必須用於減少貧困與促進包容，防範演算法驅動的空間隔離與士紳化。", sourceName: "[聯合國旗艦計畫] People-Centered Smart Cities Programme", sourceUrl: "https://unhabitat.org/programme/people-centered-smart-cities" },
+                    { h: "2. 南方國家數據鴻溝", p: "指出 AI 演算法多基於北半球數據訓練，直接套用於非洲將導致非正式聚落治理遭遇災難性錯誤。", sourceName: "[知識庫資源] Urban Knowledge & the Data Divide", sourceUrl: "https://unhabitat.org/knowledge" },
+                    { h: "3. 隱私與非正規經濟", p: "呼籲在應用 AI 空間監控時，必須保護城市非正規經濟勞動者（如攤販）的生存權與數位隱私。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "icomos", name: "ICOMOS 國際古蹟遺址理事會", category: "heritage", location: [48.8566, 2.3522],
+            maturity: "Cautious", color: "#64748b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=icomos.org&sz=64",
+            tools: ["真實性防線", "氣候預警"], radar: [7, 8, 6, 4, 10],
+            themes: ["遺產保護", "氣候生態"],
+            mandate: "全球文化遺產保護之權威評鑑機構，為世界遺產委員會提供專業技術諮詢與監測。",
+            summary: {
+                brief: "嚴格捍衛文化遺產修復的歷史真實性，防範 AI 生成的假想復原圖混淆考古與物理修復標準。",
+                title: "數位技術與真實性的邊界", trend: "極力捍衛《威尼斯憲章》中關於遺產「真實性」的核心價值。",
+                points: [
+                    { h: "1. 嚴守真實性界線", p: "強烈警告不可將 AI 生成的「假想復原圖」或深度學習模型作為古蹟實際物理修復的唯一依據。", sourceName: "[ICOMOS 指南庫] Charters and Standard Texts", sourceUrl: "https://www.icomos.org/en/resources/charters-and-texts" },
+                    { h: "2. 數據永續與數位主權", p: "推動世界遺產掃描數據應屬於公共領域，防範跨國企業將文化遺產轉為私有 AI 訓練資產。", sourceName: "[數位倡議專區] Focus: Digital Heritage", sourceUrl: "https://www.icomos.org/en/what-we-do/focus/digital-heritage" },
+                    { h: "3. 遺產的氣候脆弱度模型", p: "支持利用 AI 數據分析氣候變遷對脆弱海岸遺址（如海平面上升）的長期影響。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "ifla", name: "IFLA 國際景觀建築師聯合會", category: "landscape", location: [50.8503, 4.3517],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=iflaworld.com&sz=64",
+            tools: ["全球調查", "生物多樣性"], radar: [5, 6, 8, 7, 8],
+            themes: ["版權防禦", "氣候生態", "教育素養"],
+            mandate: "全球景觀建築專業之傘狀平台，連結超過 70 個國家的專業協會以推動全球地景策略。",
+            summary: {
+                brief: "作為全球景觀組織的傘狀平台，積極匯集各國對於版權、AI 幻覺錯誤與教育斷層的共識。",
+                title: "全球網路中的倫理多樣性", trend: "主要發揮平台作用，匯集各國對 AI 產權與生態應用上的共識與調查數據。",
+                points: [
+                    { h: "1. 版權與幻覺隱憂", p: "統整全球意見指出，景觀師最擔憂的是 AI 產出的智財權歸屬，以及植栽配置中致命的 AI 幻覺錯誤。", sourceName: "[IFLA 調查公告] Survey Results on AI Use in Landscape", sourceUrl: "https://www.iflaworld.com/news-blog/" },
+                    { h: "2. 教育體系的落後", p: "呼籲全球景觀教育體系儘速將「AI 倫理」與「批判性演算法思維」納入大學核心實作課綱。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 生物多樣性的雙面刃", p: "在 URBIO 論壇探討 AI 在優化都市生態時，可能因歷史數據缺乏而遺漏關鍵的原生物種保育。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "aij", name: "AIJ 日本建築學會", category: "architecture", location: [35.6895, 139.6917],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=aij.or.jp&sz=64",
+            tools: ["防範 AI 謊言", "木構數位傳承"], radar: [8, 7, 7, 9, 9],
+            themes: ["遺產保護", "數位轉型"],
+            mandate: "日本建築研究與實踐之學術核心，在耐震技術、木造工藝與數位工程領域具全球影響力。",
+            summary: {
+                brief: "強調在擁抱高效 AI 結構運算的同時，必須具備拆穿 AI 數據謊言的能力，並保存傳統工匠手感。",
+                title: "防範演算法取代工匠精神", trend: "確保引入 AI 提高防震與製圖效率時，保留獨立批判力與實體木構手感。",
+                points: [
+                    { h: "1. 判別 AI 謊言之能力", p: "會長竹內徹強調，建築人必須擁有超越機器的獨立驗證能力，防範 AI 虛構不存在的結構力學數據。", sourceName: "[AIJ 會長專欄] 建築学会長ミッションとステートメント", sourceUrl: "https://www.aij.or.jp/aij_e.html" },
+                    { h: "2. 最終法律與社會責任", p: "無論 AI 在耐震與風洞運算中多精確，影響人類生死的空間安全簽名權絕對不可下放給機器。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 材料手感的傳承", p: "警告數位時代不可放棄製作實體模型與觸摸建材，這是延續東方空間美學之根本。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "isocarp", name: "ISOCARP 國際都市與區域規劃師學會", category: "planning", location: [52.0705, 4.3007],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=isocarp.org&sz=64",
+            tools: ["空間公平分析", "蔓延預測"], radar: [6, 5, 7, 7, 9],
+            themes: ["社會公平", "氣候生態"],
+            mandate: "跨國專業規劃師組織，致力於解決全球都市蔓延、社會隔離與氣候韌性問題。",
+            summary: {
+                brief: "反對純粹由數據最佳化主導城市規劃，強調都市規劃的本質是市民參與的政治折衝與社會對話。",
+                title: "反對演算法主導城市規劃", trend: "聚焦於 AI 數據集內隱含的階級偏見，捍衛民主參與式規劃的價值。",
+                points: [
+                    { h: "1. 演算法士紳化", p: "警告利用 AI 進行城市「最佳化」時，常依據商業利益而自動排擠低收入社區，導致演算法士紳化。", sourceName: "[ISOCARP 論文庫] Congress Proceedings & Publications", sourceUrl: "https://isocarp.org/publications/" },
+                    { h: "2. 參與式規劃的本質", p: "堅守城市規劃核心是市民對話。AI 僅能作為數據方案的配角，絕不能取代實體公聽會的民主決策。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 全球南方都市蔓延", p: "支持將遙測衛星與 AI 應用於分析並應對開發中國家無序的都市蔓延與基礎設施落差。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "uia", name: "UIA 國際建築師協會", category: "architecture", location: [41.3851, 2.1734],
+            maturity: "Leading", color: "#10b981", logo: "https://s2.googleusercontent.com/s2/favicons?domain=uia-architectes.org&sz=64",
+            tools: ["碳排驗證", "全球執業標準"], radar: [8, 7, 8, 7, 8],
+            themes: ["法規強制", "氣候生態"],
+            mandate: "代表全球建築師之唯一國際非政府組織，受聯合國教科文組織 (UNESCO) 認可之專業諮詢對象。",
+            summary: {
+                brief: "積極制定跨國通用的人工智慧倫理指引，並推動 AI 於建築生命週期減碳（LCA）的全球標準化。",
+                title: "技術倫理與永續建築標準", trend: "透過世界建築師大會，積極確立 AI 在對抗氣候變遷及全球實務中的輔助定位。",
+                points: [
+                    { h: "1. 氣候變遷中的決策輔助", p: "大力推廣以 AI 分析生命週期評估（LCA）與碳足跡，推動建築界達成 2030 淨零碳排目標。", sourceName: "[UIA 倡議庫] SDG Commission Guidelines", sourceUrl: "https://www.uia-architectes.org/en/commissions/sustainable-development-goals/" },
+                    { h: "2. 設計師的人權與尊嚴", p: "於世界大會議程中探討 AI 時代下，建築師作為空間藝術家與社會實踐者的存在核心價值不可抹滅。", sourceName: "[UIA 世界大會紀錄] World Congresses Archive", sourceUrl: "https://www.uia-architectes.org/en/events/world-congresses/" },
+                    { h: "3. 跨國資料互通性", p: "呼籲制定國際通用的 BIM-AI 資訊交換倫理標準，確保各國技術能公平互通而不被單一軟體商壟斷。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "tila", name: "TILA 中華民國造園學會", category: "landscape", location: [25.0450, 121.5200],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=tila.org.tw&sz=64",
+            tools: ["景觀 BIM", "缺工自動化"], radar: [6, 5, 7, 8, 6],
+            themes: ["數位轉型", "氣候生態"],
+            mandate: "台灣景觀界資深專業學會，專注於造園科學、數位工程轉型與公共景觀品質提升。",
+            summary: {
+                brief: "面對實務界的嚴重缺工，積極推動 BIM 資訊模型與自動化檢測技術，提升營建精確度。",
+                title: "台灣造園業之數位工程轉型", trend: "關注能即刻解決「缺工」與「碳排法規」的數位營建科技，AI 為隱性輔助。",
+                points: [
+                    { h: "1. 景觀資訊模型 (LIM)", p: "為因應公共工程要求，學會積極推動景觀資訊模型導入，提升跨專業圖資整合與施工營建的精確度。", sourceName: "[TILA 會務新聞] 數位工程應用論壇", sourceUrl: "https://www.tila.org.tw/news/index.php" },
+                    { h: "2. 淨零碳排與 ESG", p: "聚焦如何利用數位運算工具精準評估造園工程碳足跡，以符合 ESG 綠色金融與國內氣候變遷法規。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 營建自動化與缺工對策", p: "探討運用無人機、數位測量等自動化管理工具，降低現場對傳統營建勞動力的依賴。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "tala", name: "TALA 中華民國景觀學會", category: "landscape", location: [25.0330, 121.5654],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=landscape.org.tw&sz=64",
+            tools: ["NbS 解方", "微氣候模擬"], radar: [5, 5, 8, 7, 6],
+            themes: ["氣候生態", "法規強制"],
+            mandate: "代表台灣景觀專業之執業同業公會平台，致力於景觀法立法及推廣自然為本之氣候調適解方。",
+            summary: {
+                brief: "以氣候調適與自然為本解方（NbS）為核心，將數位技術定位為量化生態服務價值的溝通工具。",
+                title: "以自然為本的氣候數位調適", trend: "核心任務為推動景觀法與落實生態韌性，數位工具主要輔助環境視覺化。",
+                points: [
+                    { h: "1. 極端氣候防禦 (NbS)", p: "數位工具主要被用於量化海綿城市、暴雨管理等綠色基盤的生態效益，以取得政策與公眾支持。", sourceName: "[TALA 研討活動] 韌性城市與 NbS 論壇專區", sourceUrl: "https://www.landscape.org.tw/news/list/1" },
+                    { h: "2. 微氣候與熱島對策", p: "推廣使用數位模擬工具（如流體力學分析）計算都市通風廊道，以科學數據輔助大尺度的植栽配置。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" },
+                    { h: "3. 法制化優先於自動化", p: "在探討全面自動化前，學會核心仍是推動《景觀法》的立法與簽證制度，確立人類設計師之專業門檻。", sourceName: "[TALA 立法倡議] 景觀法推動專區", sourceUrl: "https://www.landscape.org.tw/page/legislation" }
+                ]
+            }
+        },
+        {
+            id: "kira", name: "KIRA 大韓建築士協會", category: "architecture", location: [37.5665, 126.9780],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=kira.or.kr&sz=64",
+            tools: ["平台協作", "軟體整合", "智慧城市"], radar: [6, 6, 7, 9, 7],
+            themes: ["數位轉型", "法規強制"],
+            mandate: "韓國建築界之法定專業公會，負責建築師資格認證與執業技術標準推廣。",
+            summary: {
+                brief: "積極將 AI 軟體視為新型態的協作夥伴，探討 AI 平台在建築前期規劃與設計流程中的無縫整合。",
+                title: "擁抱 AI 平台的設計整合與技術轉型", trend: "相較歐美，展現更強的技術適應性，專注於軟體工具對設計流程的實用價值。",
+                points: [
+                    { h: "1. AI 輔助規劃流程", p: "探討 AI 平台作為建築前期規劃與土地效益評估的新夥伴，大幅提升設計初期的決策效率。", sourceName: "[KIRA 建築士雜誌] The era of AI platforms, a new partner", sourceUrl: "https://koreascience.kr/article/JAKO202455080362220.page" },
+                    { h: "2. 軟體整合與流程混用", p: "研究將各式 AI 生成軟體與現有 BIM/CAD 系統進行整合，適應未來混用設計流程（Hybrid Process）。", sourceName: "[KIRA 建築士雜誌] The Emergence of AI Software and Integration", sourceUrl: "https://koreascience.kr/article/JAKO202455080362259.pub" },
+                    { h: "3. 智慧城市與永續運算", p: "配合韓國政府主導的智慧城市政策，推動建築師具備處理巨量都市數據與數位孿生的技術能力。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        },
+        {
+            id: "kila", name: "KILA 韓國造景學會", category: "landscape", location: [37.5800, 126.9800],
+            maturity: "Expanding", color: "#f59e0b", logo: "https://s2.googleusercontent.com/s2/favicons?domain=jkila.org&sz=64",
+            tools: ["視覺預測", "人機共創", "濕地監測"], radar: [5, 5, 8, 9, 6],
+            themes: ["數位轉型", "氣候生態", "教育素養"],
+            mandate: "韓國景觀學術與實務發展的核心樞紐，致力於推動造景科學技術與國家級綠色基盤研究。",
+            summary: {
+                brief: "將 AI 視為共同創作者（Co-creator），積極測試機器學習在景觀視覺預測與生態監測上的學術潛力。",
+                title: "AI 作為景觀設計的共同創作者", trend: "學術界積極擁抱機器學習，專注於量化環境感知與人機共創設計。",
+                points: [
+                    { h: "1. 景觀視覺評估 AI 化", p: "開發利用機器學習技術預測大眾對特定景觀的視覺與心理反應，將感性的空間體驗量化。", sourceName: "[KILA 學報] Prediction Model Using Artificial Intelligence", sourceUrl: "https://www.jkila.org/archive/list_article?volume=51&issue=3" },
+                    { h: "2. 人機共創設計流程 (Co-creator)", p: "與 IFLA 聯合論壇探討生成式 AI 在景觀設計發展階段作為「共同創作者」的實務與教育潛力。", sourceName: "[IFLA/KILA 聯合論壇] Pushing Boundaries in Landscape Architecture", sourceUrl: "https://landezine.com/may-15-ifla-apr-talk-share-pushing-boundaries-in-landscape-architecture/" },
+                    { h: "3. 智慧生態監管與分析", p: "推動將 AI 與地理空間數據結合，精準應用於城市濕地變遷監測與極端氣候下的綠色基盤管理。", sourceName: "依照機構長期整體態度判斷", sourceUrl: "" }
+                ]
+            }
+        }
+    ];
+
+    function generateFilters() {
+        const container = document.getElementById('themeFilters');
+        filterThemes.forEach(theme => {
+            const btn = document.createElement('button');
+            btn.className = 'theme-btn';
+            btn.innerText = `# ${theme}`;
+            btn.dataset.theme = theme;
+            btn.onclick = () => applyFilter(theme);
+            container.appendChild(btn);
+        });
+    }
+
+    function applyFilter(theme) {
+        if (currentTheme === theme) {
+            currentTheme = null; 
+        } else {
+            currentTheme = theme;
+        }
+
+        document.querySelectorAll('.theme-btn').forEach(btn => {
+            if (btn.dataset.theme === currentTheme) {
+                btn.classList.add('active');
+            } else {
+                btn.classList.remove('active');
+            }
+        });
+
+        let visibleCount = 0;
+
+        associations.forEach(assoc => {
+            const marker = markersRef[assoc.id];
+            const listItem = document.getElementById(`list-item-${assoc.id}`);
+            const isMatch = !currentTheme || assoc.themes.includes(currentTheme);
+            
+            if (marker) {
+                marker.setOpacity(isMatch ? 1 : 0.2);
+                
+                const color = isMatch ? assoc.color : "#cbd5e1";
+                const opacityClass = isMatch ? "" : "dimmed-marker";
+                marker.setIcon(L.divIcon({
+                    html: `<div class="custom-map-marker ${opacityClass}" style="background-color: ${color};"></div>`,
+                    className: '',
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11]
+                }));
+            }
+
+            if (isMatch) {
+                if (listItem) listItem.style.display = 'flex';
+                visibleCount++;
+            } else {
+                if (listItem) listItem.style.display = 'none';
+            }
+        });
+
+        document.getElementById('listCount').innerText = `(${visibleCount})`;
+    }
+
+    function toggleSummary(show, id = null) {
+        const overlay = document.getElementById('summaryOverlay');
+        if (show) {
+            const data = associations.find(a => a.id === id);
+            const fallbackUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(data.name.substring(0,4))}&background=f1f5f9&color=475569&size=64&font-size=0.3`;
+            
+            document.getElementById('summaryLogo').innerHTML = `<img src="${data.logo}" class="max-w-full max-h-full object-contain" onerror="this.onerror=null; this.src='${fallbackUrl}'">`;
+            document.getElementById('summaryOrgName').innerText = data.name;
+            document.getElementById('summaryOrgCategory').innerText = data.category;
+            document.getElementById('orgMandate').innerText = `機構核心使命：${data.mandate || "未提供簡介資料"}`;
+            
+            const pointsHtml = data.summary.points.map(pt => `
+                <div class="border-l-4 border-slate-300 pl-4 relative">
+                    <h4 class="text-sm font-bold text-slate-800 mb-1">${pt.h}</h4>
+                    <p class="text-slate-600 leading-relaxed text-xs mb-2">${pt.p}</p>
+                    ${pt.sourceUrl 
+                        ? `<a href="${pt.sourceUrl}" target="_blank" class="inline-flex items-center gap-1.5 text-[10px] font-semibold text-emerald-600 hover:text-emerald-700 bg-emerald-50 px-2 py-1 rounded transition-colors border border-emerald-100 mt-1" title="點擊前往：${pt.sourceUrl}">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                            文獻溯源：${pt.sourceName}</a>` 
+                        : `<span class="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-1 rounded border border-slate-200 mt-1" title="此為智庫綜合評估，無單一特定網址">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                            ${pt.sourceName}</span>`
+                    }
+                </div>
+            `).join('<div class="h-6"></div>');
+
+            document.getElementById('summaryBody').innerHTML = `
+                <p class="text-emerald-600 font-bold mb-6 italic text-sm border-b pb-2">${data.summary.title}</p>
+                
+                <div class="mb-8 bg-slate-50 rounded-xl p-4 border border-slate-200">
+                    <h4 class="text-xs font-bold text-slate-500 text-center mb-2 uppercase tracking-widest">AI 政策多維度分析指標</h4>
+                    <div class="relative w-full max-w-[300px] mx-auto aspect-square">
+                        <canvas id="radarChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="space-y-2 mb-6">
+                    ${pointsHtml}
+                </div>
+                <div class="bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                    <h4 class="text-[11px] font-bold text-slate-400 mb-1 uppercase tracking-wider">治理趨勢總結</h4>
+                    <p class="text-slate-800 font-medium text-xs leading-relaxed">${data.summary.trend}</p>
+                </div>
+            `;
+            
+            overlay.classList.add('active');
+            
+            setTimeout(() => {
+                if(radarChartInstance) radarChartInstance.destroy();
+                const ctx = document.getElementById('radarChart').getContext('2d');
+                radarChartInstance = new Chart(ctx, {
+                    type: 'radar',
+                    data: {
+                        labels: ['法規強制力', '版權防禦力', '環境永續度', '技術創新性', '文化與社會防禦'],
+                        datasets: [{
+                            label: '綜合評分',
+                            data: data.radar,
+                            backgroundColor: 'rgba(16, 185, 129, 0.2)', 
+                            borderColor: 'rgba(16, 185, 129, 1)',
+                            pointBackgroundColor: 'rgba(16, 185, 129, 1)',
+                            borderWidth: 2,
+                            pointRadius: 3
+                        }]
+                    },
+                    options: {
+                        scales: {
+                            r: {
+                                angleLines: { color: 'rgba(0,0,0,0.1)' },
+                                grid: { color: 'rgba(0,0,0,0.05)' },
+                                pointLabels: { font: { size: 10, family: 'Inter' }, color: '#475569' },
+                                ticks: { display: false, min: 0, max: 10 }
+                            }
+                        },
+                        plugins: { legend: { display: false } }
+                    }
+                });
+            }, 50);
+
+        } else {
+            overlay.classList.remove('active');
+        }
+    }
+
+    function focusOrganization(id) {
+        const data = associations.find(a => a.id === id);
+        if (data) {
+            map.flyTo(data.location, 10, { duration: 1 });
+            setTimeout(() => {
+                toggleSummary(true, id);
+            }, 1000);
+        }
+    }
+
+    function initMap() {
+        const mapElement = document.getElementById('map');
+        if (!mapElement) return;
+
+        const verticalBounds = [ [-90, -Infinity], [90, Infinity] ];
+
+        map = L.map('map', { 
+            zoomControl: false, 
+            worldCopyJump: true,        
+            minZoom: 2,                 
+            maxBounds: verticalBounds,  
+            maxBoundsViscosity: 1.0     
+        }).setView([30, 40], 3);
+        
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+        
+        // 核心更新：加入原生控制項版權宣告文字
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; 2026 Research & Visualization by <b>leocat with Gemini</b> | Map tiles by <a href="https://carto.com/attributions">CARTO</a>, under CC BY 3.0. Data by <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        }).addTo(map);
+
+        oms = new OverlappingMarkerSpiderfier(map, {
+            keepSpiderfied: true,
+            legWeight: 2,
+            legColors: { usual: '#94a3b8', highlighted: '#10b981' }
+        });
+
+        oms.addListener('click', function(marker) {
+            const assocId = marker.options.assocId;
+            toggleSummary(true, assocId);
+        });
+
+        const listContainer = document.getElementById('orgDirectoryList');
+        const sortedAssoc = [...associations].sort((a, b) => a.id.localeCompare(b.id));
+
+        sortedAssoc.forEach(assoc => {
+            const icon = L.divIcon({
+                html: `<div class="custom-map-marker" style="background-color: ${assoc.color};"></div>`,
+                className: '',
+                iconSize: [22, 22],
+                iconAnchor: [11, 11]
+            });
+
+            const marker = L.marker(assoc.location, { 
+                icon: icon, 
+                assocId: assoc.id 
+            }).addTo(map);
+            
+            markersRef[assoc.id] = marker;
+
+            oms.addMarker(marker);
+
+            marker.on('mouseover', function() {
+                const el = this.getElement().querySelector('.custom-map-marker');
+                if(el) el.classList.add('active');
+            });
+            marker.on('mouseout', function() {
+                const el = this.getElement().querySelector('.custom-map-marker');
+                if(el) el.classList.remove('active');
+            });
+
+            const listItem = document.createElement('div');
+            listItem.className = 'org-list-item';
+            listItem.id = `list-item-${assoc.id}`;
+            listItem.onclick = () => focusOrganization(assoc.id);
+            listItem.innerHTML = `
+                <div class="status-dot" style="background-color: ${assoc.color}"></div>
+                <div class="truncate flex-1 font-bold">${assoc.id.toUpperCase()}</div>
+                <div class="truncate text-[10px] text-slate-400 w-32 text-right" title="${assoc.name}">${assoc.name}</div>
+            `;
+            listContainer.appendChild(listItem);
+        });
+
+        generateFilters(); 
+    }
+
+    function tryInitMap() {
+        if (typeof L === 'undefined' || typeof OverlappingMarkerSpiderfier === 'undefined') {
+            setTimeout(tryInitMap, 100);
+            return;
+        }
+        initMap();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', tryInitMap);
+    } else {
+        tryInitMap();
+    }
+</script>
+</body>
+</html>
